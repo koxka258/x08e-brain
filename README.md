@@ -4,9 +4,10 @@
 改造成自己的终端。本文是实机全过程：每一步怎么做、踩了哪些坑、
 失败了怎么退回来。照着做的人先读完「踩坑清单」再动手。
 
-> 状态（2026-12-24）：BROM 已通、seccfg 已 unlock（开机 Orange State）、
-> para 回滚后正常进桌面；root 候选图（Magisk patch boot_a）备料中，
-> 写入验证后更新本文。未验证的步骤明确标注，不装作已完成。
+> 状态（2026-12-25 已完成）：BROM 已通、seccfg 已 unlock（开机 Orange State）、
+> para 回滚后正常进桌面；Magisk v27.0 patch boot_a 写入成功，正常开机进桌面，
+> `su` 返回 uid=0，持久 ADB 已开（USB 直连免弹窗、无水印，另开 5555）。
+> 后续装应用、改系统走 adb 即可，BROM 只留作救砖后手。完整过程见实录。
 
 ## 准备
 
@@ -69,7 +70,7 @@ sudo venv/bin/python mtk.py da seccfg unlock --preloader x08e-preloader.bin --no
 每一步看日志原句判成败：wo 成功是
 `Wrote <file> to offset <hex> with length <hex>.`
 
-## 第四步：改 boot 开 root（进行中）
+## 第四步：改 boot 开 root（已完成，2026-12-25）
 
 我们先试了改 boot_b 的 prop.default 两行
 （ro.debuggable=1、ro.adb.secure=0）+ para 翻 B 槽优先，**失败**：
@@ -82,8 +83,22 @@ B 槽是旧版固件残留（build 557），A 槽才是现行版（build 596）�
 - para 的 boot_control 在 para+0x800，翻优先级要重算 CRC32；
   lk 不会帮你改回，回落不是永久的，不回滚每次开机都先试坏槽
 
-现行方案：Magisk patch boot_a 原图（596 版），512KB 小块写回 boot_a，
-para 保持 A 优先，原图块作回滚。验证结果更新在实录里。
+最终方案：Magisk patch boot_a 原图（596 版），512KB 小块写回 boot_a，
+para 保持 A 优先，原图块作回滚。两个版本栽过跟头才通：
+Magisk v31.1 两版（RECOVERYMODE true/false 都试过）开机卡 Orange State、
+约一分多钟黑屏闪一次循环重启，根因是 v31.1 新版 magiskinit 的
+SELinux FIFO 死锁；降到 Magisk v27.0 经典版、原厂内核零改动，
+24 块写入读回全对，正常开机进桌面。
+
+原厂系统没有 ADB（只有 MTP、设置里无 USB 调试、5555 全关），
+靠 Magisk overlay.d 的 init 脚本开机开 adb：纯 adb 单接口 +
+预置主机公钥到 `/data/misc/adb/adb_keys` 免授权弹窗 + 开 5555。
+注意别设 ro.secure=0 / ro.debuggable=1，会触发满屏序列号水印；
+mtp,adb 双接口会让主机抓错口、授权弹窗还被 SystemUI 屏蔽。
+
+验收实数：USB 枚举 0e8d:201c，adb 显示 device，Magisk 27.0，
+`adb shell su -c id` 返回 uid=0(root)。持久 root 通过（正常开机就有，
+不是 recovery 限定）。细节见 2026-12-24 实录深夜一节。
 
 para 回滚写法（救砖用）：
 
@@ -103,6 +118,9 @@ sudo venv/bin/python mtk.py wo 0x59C0800 0x200 para-bootcontrol.rollback.bin --p
 8. **expdb 没现场**：崩溃日志分区只有旧 kernel oops，没有 lk 拒启原因，别指望它。
 9. **OTA**：开机弹升级点取消、断 WiFi，刷机期间别让它自动升级换掉分区。
 10. **电量**：待机一夜能耗光，写入前充到 40% 以上。
+11. **Magisk 版本**：v31.1 在这台 MT8167 / Android 9 上 magiskinit
+    SELinux FIFO 死锁，启动循环；用 v27.0 经典版一次通。新不等于对，
+    老设备先查已知兼容版本再写入。
 
 ## 安全边界
 
